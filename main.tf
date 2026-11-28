@@ -9,6 +9,9 @@ locals {
   virtual_network_name = local.vnet.resource_name
 }
 
+# network_security_group_id_wo, route_table_id_wo and their _wo_version arguments are not set: they
+# are write-only alternatives to the association resources below, and exposing both would give two
+# ways to associate the same NSG or route table.
 resource "azurerm_subnet" "this" {
   for_each = var.subnets
 
@@ -17,7 +20,6 @@ resource "azurerm_subnet" "this" {
 
   name                                          = each.key
   address_prefixes                              = length(each.value.address_prefixes) > 0 ? each.value.address_prefixes : null
-  service_endpoints                             = each.value.service_endpoints
   service_endpoint_policy_ids                   = each.value.service_endpoint_policy_ids
   private_endpoint_network_policies             = each.value.private_endpoint_network_policies
   private_link_service_network_policies_enabled = each.value.private_link_service_network_policies_enabled
@@ -32,6 +34,14 @@ resource "azurerm_subnet" "this" {
     }
   }
 
+  dynamic "service_endpoint" {
+    for_each = each.value.service_endpoint
+    content {
+      service            = service_endpoint.value.service
+      network_identifier = service_endpoint.value.network_identifier
+    }
+  }
+
   dynamic "delegation" {
     for_each = each.value.delegations
     content {
@@ -42,13 +52,29 @@ resource "azurerm_subnet" "this" {
       }
     }
   }
+
+  timeouts {
+    create = each.value.timeouts.create
+    read   = each.value.timeouts.read
+    update = each.value.timeouts.update
+    delete = each.value.timeouts.delete
+  }
 }
 
+# Associations are keyed by subnet name (static keys), so the NSG / route table ids in the values can
+# be computed in the same apply without breaking for_each. Their timeouts come from the subnet's entry
+# (nsg_association_timeouts / route_table_association_timeouts).
 resource "azurerm_subnet_network_security_group_association" "this" {
   for_each = var.nsg_associations
 
   subnet_id                 = azurerm_subnet.this[each.key].id
   network_security_group_id = each.value
+
+  timeouts {
+    create = var.subnets[each.key].nsg_association_timeouts.create
+    read   = var.subnets[each.key].nsg_association_timeouts.read
+    delete = var.subnets[each.key].nsg_association_timeouts.delete
+  }
 }
 
 resource "azurerm_subnet_route_table_association" "this" {
@@ -56,4 +82,10 @@ resource "azurerm_subnet_route_table_association" "this" {
 
   subnet_id      = azurerm_subnet.this[each.key].id
   route_table_id = each.value
+
+  timeouts {
+    create = var.subnets[each.key].route_table_association_timeouts.create
+    read   = var.subnets[each.key].route_table_association_timeouts.read
+    delete = var.subnets[each.key].route_table_association_timeouts.delete
+  }
 }

@@ -35,25 +35,36 @@ delegation lookup, for when subnets are owned by a different stack than the vnet
 
 The same subnet schema as the network module, but for an existing vnet: pass the `virtual_network_id`
 (the resource group and vnet name are parsed from it), a map of subnets, and optional `nsg_associations`
-/ `route_table_associations` (subnet-name-keyed maps, so ids may be computed in the same apply). Secure
-subnet defaults match the network module (`private_endpoint_network_policies = "Enabled"`,
-`default_outbound_access_enabled = false`). Pairs naturally with the subnet-calculator module, whose
-`network_subnets` output drops straight in.
+/ `route_table_associations` (subnet-name-keyed maps, so ids may be computed in the same apply). Each
+subnet sets its prefixes, service endpoints (`service_endpoint`, a list of `{ service,
+network_identifier }`), delegations (name the service; the actions are looked up from
+`subnet_delegation_actions`), and policy flags. Secure subnet defaults match the network module
+(`private_endpoint_network_policies = "Enabled"`, `default_outbound_access_enabled = false`). Pairs
+naturally with the subnet-calculator module, whose `network_subnets` output drops straight in.
+
+Every argument and block of the three resources can be set through an input, except the subnet's
+`network_security_group_id_wo`, `route_table_id_wo` and their `*_wo_version`, left out on purpose:
+they are write-only alternatives to the association resources this module already uses, and exposing
+both would give two ways to associate.
+
+**Timeouts:** each subnet entry takes `timeouts` for the subnet and `nsg_association_timeouts` /
+`route_table_association_timeouts` for its associations. Every key is optional with no default, so
+the provider's own default applies unless you set one.
 
 ## Usage
 
 ```hcl
 module "subnet" {
   source  = "libre-devops/subnet/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   virtual_network_id = module.network.vnet_id
 
   subnets = {
     "snet-app-vnet-ldo-uks-prd-001" = {
-      address_prefixes  = ["10.0.1.0/24"]
-      service_endpoints = ["Microsoft.Storage"]
-      delegations       = ["Microsoft.Web/serverFarms"]
+      address_prefixes = ["10.0.1.0/24"]
+      service_endpoint = [{ service = "Microsoft.Storage" }]
+      delegations      = ["Microsoft.Web/serverFarms"]
     }
   }
 
@@ -63,11 +74,31 @@ module "subnet" {
 }
 ```
 
+## Upgrading from 4.x
+
+This release needs azurerm `>= 5.0.0, < 6.0.0`. azurerm 5 registers no resource providers by
+default, so the calling stack's provider block should list what it needs, for example
+`resource_providers_to_register = ["Microsoft.Network"]`.
+
+One input changes shape:
+
+| 4.x | 5.x |
+|-----|-----|
+| `subnets[*].service_endpoints = ["Microsoft.Storage"]` | `subnets[*].service_endpoint = [{ service = "Microsoft.Storage" }]`, following azurerm 5's removal of `service_endpoints` on `azurerm_subnet` |
+
+Terraform would normally drop an object key the type does not declare without an error, so a subnet
+still setting `service_endpoints` would quietly plan to remove its endpoints. The module therefore
+still declares the old key, only to fail the plan with a message naming `service_endpoint` when it
+is set.
+
+Everything else is new and optional: per subnet, `service_endpoint[*].network_identifier`,
+`timeouts`, `nsg_association_timeouts` and `route_table_association_timeouts`.
+
 ## Examples
 
 - [`examples/minimal`](./examples/minimal) - add one subnet to a vnet.
-- [`examples/complete`](./examples/complete) - calculate subnets, then add them with NSG / route table
-  associations.
+- [`examples/complete`](./examples/complete) - calculate subnets, then add them with service
+  endpoints, a delegation, NSG / route table associations, and timeouts.
 
 ## Developing
 
@@ -78,7 +109,8 @@ just with `brew install just`, or `uv tool add rust-just` then `uv run just <rec
 
 Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
 PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
-`just plan`, `just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
+`just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
+`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
 plan/apply/destroy recipes mirror the action, including the storage firewall dance; `just e2e`
 applies an example then always destroys it, defaulting to `minimal`, so nothing is left running).
 Releasing is also `just`:

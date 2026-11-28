@@ -105,21 +105,48 @@ variable "subnets" {
     associations are separate inputs (nsg_associations / route_table_associations) so their ids may be
     computed in the same apply.
 
+    service_endpoint takes the provider's service_endpoint blocks: a list of { service,
+    network_identifier }, where service is the endpoint name (for example Microsoft.Storage). It
+    replaces the 4.x service_endpoints list of names.
+
+    timeouts sets the subnet's own timeouts; nsg_association_timeouts and
+    route_table_association_timeouts set those of the subnet's association, when one is made. Each
+    key left unset uses the provider's default.
+
     Secure defaults: private_endpoint_network_policies defaults to "Enabled" (enforces NSG and route
     table rules on private endpoints), and default_outbound_access_enabled defaults to false (no
     implicit outbound internet; Azure is retiring default outbound, so attach an explicit egress such
     as the nat-gateway module). Both are overridable per subnet.
   EOT
   type = map(object({
-    address_prefixes                              = optional(list(string), [])
-    ip_address_pool                               = optional(object({ id = string, number_of_ip_addresses = string }), null)
-    service_endpoints                             = optional(list(string), [])
+    address_prefixes = optional(list(string), [])
+    ip_address_pool  = optional(object({ id = string, number_of_ip_addresses = string }), null)
+    service_endpoint = optional(list(object({ service = string, network_identifier = optional(string) })), [])
+    # Renamed in 5.0.0. Kept only so that a 4.x value fails loudly: Terraform drops undeclared keys
+    # without a word, which would plan the subnet's service endpoints for removal.
+    service_endpoints                             = optional(list(string))
     service_endpoint_policy_ids                   = optional(list(string), [])
     delegations                                   = optional(list(string), [])
     private_endpoint_network_policies             = optional(string, "Enabled")
     private_link_service_network_policies_enabled = optional(bool, true)
     default_outbound_access_enabled               = optional(bool, false)
     sharing_scope                                 = optional(string, null)
+    timeouts = optional(object({
+      create = optional(string)
+      read   = optional(string)
+      update = optional(string)
+      delete = optional(string)
+    }), {})
+    nsg_association_timeouts = optional(object({
+      create = optional(string)
+      read   = optional(string)
+      delete = optional(string)
+    }), {})
+    route_table_association_timeouts = optional(object({
+      create = optional(string)
+      read   = optional(string)
+      delete = optional(string)
+    }), {})
   }))
   default = {}
 
@@ -136,6 +163,24 @@ variable "subnets" {
   validation {
     condition     = alltrue([for s in values(var.subnets) : contains(["Disabled", "Enabled", "NetworkSecurityGroupEnabled", "RouteTableEnabled"], s.private_endpoint_network_policies)])
     error_message = "subnets[*].private_endpoint_network_policies must be Disabled, Enabled, NetworkSecurityGroupEnabled, or RouteTableEnabled."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for s in values(var.subnets) : [
+        for e in s.service_endpoint : contains([
+          "Microsoft.AzureActiveDirectory", "Microsoft.AzureCosmosDB", "Microsoft.CognitiveServices",
+          "Microsoft.ContainerRegistry", "Microsoft.EventHub", "Microsoft.KeyVault", "Microsoft.ServiceBus",
+          "Microsoft.Sql", "Microsoft.Storage", "Microsoft.Storage.Global", "Microsoft.Web",
+        ], e.service)
+      ]
+    ]))
+    error_message = "subnets[*].service_endpoint[*].service must be one of Microsoft.AzureActiveDirectory, Microsoft.AzureCosmosDB, Microsoft.CognitiveServices, Microsoft.ContainerRegistry, Microsoft.EventHub, Microsoft.KeyVault, Microsoft.ServiceBus, Microsoft.Sql, Microsoft.Storage, Microsoft.Storage.Global, or Microsoft.Web."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.subnets) : s.service_endpoints == null])
+    error_message = "subnets[*].service_endpoints was renamed in 5.0.0 (azurerm 5): use service_endpoint, a list of { service, network_identifier }, for example [{ service = \"Microsoft.Storage\" }]."
   }
 
   validation {

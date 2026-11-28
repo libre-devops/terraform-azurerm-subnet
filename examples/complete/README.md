@@ -42,7 +42,7 @@ module "tags" {
 
 module "rg" {
   source  = "libre-devops/rg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
@@ -50,7 +50,7 @@ module "rg" {
 # An existing virtual network (no subnets of its own).
 module "network" {
   source  = "libre-devops/network/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -95,11 +95,21 @@ module "subnet" {
   virtual_network_id = module.network.vnet_id
 
   # Take the calculator's address prefixes and layer the full per-subnet surface on top: service
-  # endpoints, a delegation, and private-endpoint-policy / default-outbound overrides.
+  # endpoints, a delegation, private-endpoint-policy / default-outbound overrides, and timeouts for
+  # the subnet and its associations.
+  #
+  # The remaining optionals need external prerequisites, set them when you have those:
+  #   ip_address_pool             = { id = <IPAM pool id>, number_of_ip_addresses = "64" } # in place of address_prefixes
+  #   service_endpoint_policy_ids = [<service endpoint policy id>]
+  #   sharing_scope               = "Tenant"                                               # needs default_outbound_access_enabled = false
+  # and, in a service_endpoint entry, network_identifier = <network identifier resource id>.
   subnets = {
     "snet-app-${local.vnet_name}" = merge(module.subnet_calculator.network_subnets["snet-app-${local.vnet_name}"], {
-      service_endpoints                             = ["Microsoft.Storage", "Microsoft.KeyVault"]
+      service_endpoint                              = [{ service = "Microsoft.Storage" }, { service = "Microsoft.KeyVault" }]
       private_link_service_network_policies_enabled = true
+      timeouts                                      = { create = "45m" }
+      nsg_association_timeouts                      = { create = "45m" }
+      route_table_association_timeouts              = { create = "45m" }
     })
     "snet-data-${local.vnet_name}" = merge(module.subnet_calculator.network_subnets["snet-data-${local.vnet_name}"], {
       delegations                       = ["Microsoft.Web/serverFarms"]
@@ -118,22 +128,22 @@ module "subnet" {
 ## Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0, < 2.0.0 |
-| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 4.0.0, < 5.0.0 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Modules
 
 | Name | Source | Version |
-|------|--------|---------|
-| <a name="module_network"></a> [network](#module\_network) | libre-devops/network/azurerm | ~> 4.0 |
-| <a name="module_rg"></a> [rg](#module\_rg) | libre-devops/rg/azurerm | ~> 4.0 |
+| ---- | ------ | ------- |
+| <a name="module_network"></a> [network](#module\_network) | libre-devops/network/azurerm | ~> 5.0 |
+| <a name="module_rg"></a> [rg](#module\_rg) | libre-devops/rg/azurerm | ~> 5.0 |
 | <a name="module_subnet"></a> [subnet](#module\_subnet) | ../../ | n/a |
 | <a name="module_subnet_calculator"></a> [subnet\_calculator](#module\_subnet\_calculator) | libre-devops/subnet-calculator/azurerm | ~> 4.0 |
 | <a name="module_tags"></a> [tags](#module\_tags) | libre-devops/tags/azurerm | ~> 4.0 |
@@ -141,14 +151,14 @@ module "subnet" {
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [azurerm_network_security_group.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_security_group) | resource |
 | [azurerm_route_table.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/route_table) | resource |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_deployed_branch"></a> [deployed\_branch](#input\_deployed\_branch) | Git branch the deployment came from. Auto-filled in CI from TF\_VAR\_deployed\_branch. | `string` | `""` | no |
 | <a name="input_deployed_repo"></a> [deployed\_repo](#input\_deployed\_repo) | Repository URL the deployment came from. Auto-filled in CI from TF\_VAR\_deployed\_repo. | `string` | `""` | no |
 | <a name="input_loc"></a> [loc](#input\_loc) | Outfix: short Azure region code used in resource names (for example uks). | `string` | `"uks"` | no |
@@ -158,7 +168,7 @@ module "subnet" {
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_calculated_subnets"></a> [calculated\_subnets](#output\_calculated\_subnets) | The calculator's per-subnet facts. |
 | <a name="output_subnet_ids"></a> [subnet\_ids](#output\_subnet\_ids) | Map of subnet name to id. |
 | <a name="output_subnet_nsg_association_ids"></a> [subnet\_nsg\_association\_ids](#output\_subnet\_nsg\_association\_ids) | Map of subnet name to its NSG association id. |

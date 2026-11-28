@@ -16,7 +16,7 @@ module "tags" {
 
 module "rg" {
   source  = "libre-devops/rg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
@@ -24,7 +24,7 @@ module "rg" {
 # An existing virtual network (no subnets of its own).
 module "network" {
   source  = "libre-devops/network/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -69,11 +69,21 @@ module "subnet" {
   virtual_network_id = module.network.vnet_id
 
   # Take the calculator's address prefixes and layer the full per-subnet surface on top: service
-  # endpoints, a delegation, and private-endpoint-policy / default-outbound overrides.
+  # endpoints, a delegation, private-endpoint-policy / default-outbound overrides, and timeouts for
+  # the subnet and its associations.
+  #
+  # The remaining optionals need external prerequisites, set them when you have those:
+  #   ip_address_pool             = { id = <IPAM pool id>, number_of_ip_addresses = "64" } # in place of address_prefixes
+  #   service_endpoint_policy_ids = [<service endpoint policy id>]
+  #   sharing_scope               = "Tenant"                                               # needs default_outbound_access_enabled = false
+  # and, in a service_endpoint entry, network_identifier = <network identifier resource id>.
   subnets = {
     "snet-app-${local.vnet_name}" = merge(module.subnet_calculator.network_subnets["snet-app-${local.vnet_name}"], {
-      service_endpoints                             = ["Microsoft.Storage", "Microsoft.KeyVault"]
+      service_endpoint                              = [{ service = "Microsoft.Storage" }, { service = "Microsoft.KeyVault" }]
       private_link_service_network_policies_enabled = true
+      timeouts                                      = { create = "45m" }
+      nsg_association_timeouts                      = { create = "45m" }
+      route_table_association_timeouts              = { create = "45m" }
     })
     "snet-data-${local.vnet_name}" = merge(module.subnet_calculator.network_subnets["snet-data-${local.vnet_name}"], {
       delegations                       = ["Microsoft.Web/serverFarms"]
